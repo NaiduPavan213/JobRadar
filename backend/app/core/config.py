@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -19,12 +19,32 @@ class Settings(BaseSettings):
     collection_max_retries: int = Field(default=3, ge=0, le=8)
     collection_retry_backoff_seconds: float = Field(default=0.5, ge=0, le=60)
     collection_max_concurrency: int = Field(default=5, ge=1, le=50)
+    processing_batch_size: int = Field(default=100, ge=1, le=500)
+    processing_max_attempts: int = Field(default=3, ge=1, le=10)
+    processing_weight_technology: float = Field(default=30, gt=0, le=100)
+    processing_weight_experience: float = Field(default=25, gt=0, le=100)
+    processing_weight_role: float = Field(default=20, gt=0, le=100)
+    processing_weight_location: float = Field(default=15, gt=0, le=100)
+    processing_weight_freshness: float = Field(default=10, gt=0, le=100)
 
     model_config = SettingsConfigDict(
         env_file=BACKEND_ROOT / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @model_validator(mode="after")
+    def validate_processing_weights(self) -> "Settings":
+        weights = (
+            self.processing_weight_technology,
+            self.processing_weight_experience,
+            self.processing_weight_role,
+            self.processing_weight_location,
+            self.processing_weight_freshness,
+        )
+        if sum(weights) <= 0:
+            raise ValueError("At least one processing score weight must be positive")
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:

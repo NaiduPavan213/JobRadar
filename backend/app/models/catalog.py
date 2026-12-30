@@ -106,6 +106,12 @@ class RawJob(Base):
             "processing_status IN ('PENDING', 'PROCESSING', 'PROCESSED', 'FAILED')",
             name="ck_raw_jobs_processing_status",
         ),
+        CheckConstraint("processing_attempts >= 0", name="ck_raw_jobs_processing_attempts"),
+        Index(
+            "ix_raw_jobs_processing_status_discovered_at",
+            "processing_status",
+            "discovered_at",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -122,6 +128,10 @@ class RawJob(Base):
     processing_status: Mapped[str] = mapped_column(
         String(30), nullable=False, default="PENDING", server_default=text("'PENDING'")
     )
+    processing_attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     processing_error: Mapped[str | None] = mapped_column(Text)
 
     source: Mapped[JobSource] = relationship(back_populates="raw_jobs")

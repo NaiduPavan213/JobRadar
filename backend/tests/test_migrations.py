@@ -33,6 +33,8 @@ def test_initial_migration_creates_expected_schema(database_engine: AsyncEngine)
         "saved_jobs",
         "job_applications",
         "user_preferences",
+        "processing_runs",
+        "job_duplicate_candidates",
     }.issubset(tables)
     assert {
         "ix_jobs_title",
@@ -50,6 +52,12 @@ def test_initial_migration_creates_expected_schema(database_engine: AsyncEngine)
     assert schema["run_source_delete_rule"] == "SET NULL"
     assert schema["source_configuration_is_jsonb"]
     assert "uq_collection_runs_active_source" in schema["run_indexes"]
+    assert {
+        "ix_jobs_normalized_company_title_location",
+        "ix_jobs_primary_category",
+        "ix_jobs_experience_category",
+    }.issubset(schema["job_indexes"])
+    assert "ix_raw_jobs_processing_status_discovered_at" in schema["raw_indexes"]
 
 
 def test_initial_migration_can_be_downgraded_and_reapplied(
@@ -96,6 +104,7 @@ def _schema_details(inspector) -> dict[str, object]:
         "run_indexes": {
             index["name"] for index in inspector.get_indexes("collection_runs")
         },
+        "raw_indexes": {index["name"] for index in inspector.get_indexes("raw_jobs")},
         "enum_names": {enum["name"] for enum in inspector.get_enums()},
         "skills_is_jsonb": isinstance(skills, JSONB),
         "raw_payload_is_jsonb": isinstance(raw_payload, JSONB),

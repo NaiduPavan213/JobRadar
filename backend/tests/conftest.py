@@ -49,7 +49,8 @@ def clean_test_database(database_engine: AsyncEngine, test_database_url: str) ->
         async with database_engine.begin() as connection:
             await connection.execute(
                 text(
-                    "TRUNCATE TABLE user_preferences, job_applications, saved_jobs, "
+                    "TRUNCATE TABLE processing_runs, job_duplicate_candidates, "
+                    "user_preferences, job_applications, saved_jobs, "
                     "job_source_mappings, raw_jobs, collection_runs, jobs, job_sources "
                     "CASCADE"
                 )

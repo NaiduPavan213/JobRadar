@@ -28,6 +28,9 @@ class Job(Base):
         Index("ix_jobs_posted_at", "posted_at"),
         Index("ix_jobs_discovered_at", "discovered_at"),
         Index("ix_jobs_relevance_score", "relevance_score"),
+        Index("ix_jobs_normalized_company_title_location", "normalized_company", "normalized_title", "normalized_location"),
+        Index("ix_jobs_primary_category", "primary_category"),
+        Index("ix_jobs_experience_category", "experience_category"),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -51,6 +54,21 @@ class Job(Base):
     relevance_score: Mapped[float] = mapped_column(
         Float, nullable=False, default=0.0, server_default=text("0")
     )
+    normalized_title: Mapped[str | None] = mapped_column(String(300))
+    normalized_company: Mapped[str | None] = mapped_column(String(300))
+    normalized_location: Mapped[str | None] = mapped_column(String(300))
+    primary_category: Mapped[str | None] = mapped_column(String(50))
+    secondary_tags: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    experience_category: Mapped[str | None] = mapped_column(String(30))
+    score_breakdown: Mapped[dict[str, float]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    score_reasons: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -84,8 +102,8 @@ class JobSourceMapping(Base):
     source_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("job_sources.id", ondelete="CASCADE"), nullable=False
     )
-    external_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    source_url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    external_id: Mapped[str | None] = mapped_column(String(255))
+    source_url: Mapped[str | None] = mapped_column(String(2048))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

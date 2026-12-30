@@ -47,6 +47,12 @@ class JobRead(BaseModel):
     posted_at: datetime | None
     discovered_at: datetime
     relevance_score: float
+    primary_category: str | None
+    secondary_tags: list[str]
+    experience_category: str | None
+    score_breakdown: dict[str, float]
+    score_reasons: list[str]
+    processed_at: datetime | None
     created_at: datetime
     updated_at: datetime
 

@@ -1,6 +1,6 @@
 # JobRadar
 
-JobRadar is a modular monolith for job discovery and application tracking. Phase 3 adds a configurable collection engine for permitted RSS/Atom feeds and JSON APIs. It does not include scraping of job platforms, AI matching, authentication, scheduling, or background workers.
+JobRadar is a modular monolith for job discovery and application tracking. Phase 3 adds configurable collection from permitted RSS/Atom feeds and JSON APIs; Phase 4 adds manual processing of stored raw jobs, including normalization, classification, deduplication, and explainable relevance scoring. It does not include job-platform scraping, AI matching, authentication, scheduling, or background workers.
 
 ## Prerequisites
 
@@ -53,7 +53,25 @@ Invoke-RestMethod -Method Post http://localhost:8000/api/collection/trigger `
 Invoke-RestMethod http://localhost:8000/api/collection/runs
 ```
 
-Collection uses bounded concurrency, response-size limits, timeouts, and retries for transient HTTP/network failures. It stores the original source records in `raw_jobs`; normalization and relevance scoring are not performed. Create and apply future migrations from the repository root with:
+Collection uses bounded concurrency, response-size limits, timeouts, and retries for transient HTTP/network failures. It stores the original source records in `raw_jobs`; processing is a separate manual step.
+
+## Processing collected jobs
+
+Trigger processing of pending and retryable raw jobs:
+
+```powershell
+Invoke-RestMethod -Method Post http://localhost:8000/api/processing/trigger
+Invoke-RestMethod -Method Post http://localhost:8000/api/processing/trigger `
+  -ContentType "application/json" -Body '{"batch_size":100}'
+Invoke-RestMethod http://localhost:8000/api/processing/runs
+Invoke-RestMethod http://localhost:8000/api/processing/runs/<run-uuid>
+```
+
+Processing normalizes and validates records, extracts known skills and experience, classifies roles, stores relevance scores with their component breakdown and reasons, and links exact duplicates to existing jobs. Similar but uncertain records are retained as duplicate candidates rather than merged. Failed records are isolated, retried up to `PROCESSING_MAX_ATTEMPTS`, and reported in the run statistics. The batch size is configurable with `PROCESSING_BATCH_SIZE` (1–500).
+
+Scoring uses the latest `user_preferences` record when present; otherwise it uses the built-in default profile. The score weights can be adjusted with `PROCESSING_WEIGHT_TECHNOLOGY`, `PROCESSING_WEIGHT_EXPERIENCE`, `PROCESSING_WEIGHT_ROLE`, `PROCESSING_WEIGHT_LOCATION`, and `PROCESSING_WEIGHT_FRESHNESS`. Processing is not scheduled and does not collect new records itself.
+
+Create and apply future migrations from the repository root with:
 
 ```powershell
 alembic -c backend\alembic.ini revision --autogenerate -m "describe change"

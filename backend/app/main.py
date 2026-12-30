@@ -10,6 +10,7 @@ from app.api.routes.collection import router as collection_router
 from app.api.routes.dashboard import router as dashboard_router
 from app.api.routes.health import router as health_router
 from app.api.routes.jobs import router as jobs_router
+from app.api.routes.processing import router as processing_router
 from app.api.routes.sources import router as sources_router
 from app.core.config import get_settings
 
@@ -30,6 +31,7 @@ app.include_router(dashboard_router, prefix="/api/dashboard", tags=["dashboard"]
 app.include_router(applications_router, prefix="/api/applications", tags=["applications"])
 app.include_router(sources_router, prefix="/api/sources", tags=["sources"])
 app.include_router(collection_router, prefix="/api/collection", tags=["collection"])
+app.include_router(processing_router, prefix="/api/processing", tags=["processing"])
 
 
 @app.exception_handler(IntegrityError)
