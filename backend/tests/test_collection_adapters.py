@@ -163,6 +163,7 @@ def test_http_client_retries_retry_after_and_network_timeouts():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             reliable = ReliableHTTPClient(client, settings, sleep=record_sleep)
             assert await reliable.get(_source("rss"), {}) == b"ok"
+            assert reliable.retry_count == 1
         assert attempts == 2
         assert delays == [2.0]
 
@@ -180,6 +181,7 @@ def test_http_client_retries_retry_after_and_network_timeouts():
         ) as client:
             reliable = ReliableHTTPClient(client, settings, sleep=record_sleep)
             assert await reliable.get(_source("rss"), {}) == b"ok"
+            assert reliable.retry_count == 1
         assert attempts == 2
 
     asyncio.run(check())

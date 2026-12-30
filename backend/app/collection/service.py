@@ -10,8 +10,9 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from app.automation.locks import PostgresAdvisoryLock
 from app.collection.adapters.base import (
     AdapterSource,
     FetchBatch,
@@ -30,6 +31,7 @@ logger = logging.getLogger(__name__)
 class _FetchOutcome:
     batch: FetchBatch | None = None
     error_message: str | None = None
+    retry_count: int = 0
 
 
 class CollectionService:
@@ -43,7 +45,28 @@ class CollectionService:
         self._registry = registry
         self._settings = settings
 
-    async def collect(self, source_id: UUID | None = None) -> list[CollectionRun]:
+    async def collect(
+        self,
+        source_id: UUID | None = None,
+        *,
+        lock_already_held: bool = False,
+    ) -> list[CollectionRun]:
+        lock: PostgresAdvisoryLock | None = None
+        if not lock_already_held:
+            engine = self._engine()
+            lock = PostgresAdvisoryLock(engine, "jobradar:collection-cycle")
+            if not await lock.try_acquire():
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="A collection cycle is already running",
+                )
+        try:
+            return await self._collect(source_id)
+        finally:
+            if lock is not None:
+                await lock.release()
+
+    async def _collect(self, source_id: UUID | None) -> list[CollectionRun]:
         sources = await self._load_sources(source_id)
         if not sources:
             return []
@@ -52,9 +75,18 @@ class CollectionService:
         if not new_runs:
             return runs
 
+        try:
+            await self._fetch_and_complete(sources, new_runs)
+        except asyncio.CancelledError:
+            await asyncio.shield(self._mark_cancelled_runs(new_runs))
+            raise
+        return runs
+
+    async def _fetch_and_complete(
+        self, sources: list[JobSource], new_runs: list[CollectionRun]
+    ) -> None:
         source_by_id = {source.id: self._adapter_source(source) for source in sources}
         run_by_source_id = {run.source_id: run for run in new_runs}
-        semaphore = asyncio.Semaphore(self._settings.collection_max_concurrency)
         timeout = httpx.Timeout(
             connect=self._settings.collection_connect_timeout_seconds,
             read=self._settings.collection_read_timeout_seconds,
@@ -71,49 +103,77 @@ class CollectionService:
             limits=limits,
             follow_redirects=True,
         ) as client:
-            http = ReliableHTTPClient(client, self._settings)
-
             async def fetch_one(current_source_id: UUID) -> tuple[UUID, _FetchOutcome]:
                 source = source_by_id[current_source_id]
                 run = run_by_source_id[current_source_id]
-                async with semaphore:
-                    try:
-                        adapter = self._registry.resolve(current_source_id, source_by_id)
-                        batch = await adapter.fetch(source, http)
-                        if not isinstance(batch, FetchBatch):
-                            raise SourceAdapterError("Adapter returned an invalid response")
-                        return current_source_id, _FetchOutcome(batch=batch)
-                    except SourceAdapterError as error:
-                        logger.warning(
-                            "Job source fetch failed",
-                            extra={
-                                "source_id": str(current_source_id),
-                                "run_id": str(run.id),
-                                "error_type": type(error).__name__,
-                            },
-                        )
-                        return current_source_id, _FetchOutcome(error_message=str(error))
-                    except Exception as error:
-                        logger.error(
-                            "Unexpected job source adapter failure",
-                            extra={
-                                "source_id": str(current_source_id),
-                                "run_id": str(run.id),
-                                "error_type": type(error).__name__,
-                            },
-                        )
-                        return current_source_id, _FetchOutcome(
-                            error_message=f"Adapter failed unexpectedly ({type(error).__name__})"
-                        )
+                http = ReliableHTTPClient(client, self._settings)
+                try:
+                    adapter = self._registry.resolve(current_source_id, source_by_id)
+                    batch = await adapter.fetch(source, http)
+                    if not isinstance(batch, FetchBatch):
+                        raise SourceAdapterError("Adapter returned an invalid response")
+                    return current_source_id, _FetchOutcome(
+                        batch=batch, retry_count=http.retry_count
+                    )
+                except SourceAdapterError as error:
+                    logger.warning(
+                        "Job source fetch failed",
+                        extra={
+                            "source_id": str(current_source_id),
+                            "run_id": str(run.id),
+                            "error_type": type(error).__name__,
+                        },
+                    )
+                    return current_source_id, _FetchOutcome(
+                        error_message=str(error), retry_count=http.retry_count
+                    )
+                except Exception as error:
+                    logger.error(
+                        "Unexpected job source adapter failure",
+                        extra={
+                            "source_id": str(current_source_id),
+                            "run_id": str(run.id),
+                            "error_type": type(error).__name__,
+                        },
+                    )
+                    return current_source_id, _FetchOutcome(
+                        error_message=f"Adapter failed unexpectedly ({type(error).__name__})",
+                        retry_count=http.retry_count,
+                    )
 
-            outcomes = await asyncio.gather(
-                *(fetch_one(source_id) for source_id in run_by_source_id)
+            outcomes: list[tuple[UUID, _FetchOutcome]] = []
+            source_ids = iter(run_by_source_id)
+
+            async def worker() -> None:
+                while True:
+                    try:
+                        current_source_id = next(source_ids)
+                    except StopIteration:
+                        return
+                    outcomes.append(await fetch_one(current_source_id))
+
+            worker_count = min(
+                len(run_by_source_id), self._settings.collection_max_concurrency
             )
+            await asyncio.gather(*(worker() for _ in range(worker_count)))
 
         outcome_by_source_id = dict(outcomes)
         for run in new_runs:
             await self._complete_run(run, outcome_by_source_id[run.source_id])
-        return runs
+
+    async def _mark_cancelled_runs(self, runs: list[CollectionRun]) -> None:
+        await self._session.rollback()
+        now = datetime.now(timezone.utc)
+        for run in runs:
+            await self._session.refresh(run)
+            if run.status != "RUNNING":
+                continue
+            run.status = "FAILED"
+            run.completed_at = now
+            run.failed_count = max(run.failed_count, 1)
+            run.error_message = "Collection cancelled before completion"
+            await self._update_source_health(run, succeeded=False, now=now)
+        await self._session.commit()
 
     async def _load_sources(self, source_id: UUID | None) -> list[JobSource]:
         if source_id is not None:
@@ -185,11 +245,13 @@ class CollectionService:
 
     async def _complete_run(self, run: CollectionRun, outcome: _FetchOutcome) -> None:
         now = datetime.now(timezone.utc)
+        run.retry_count = outcome.retry_count
         if outcome.error_message is not None:
             run.status = "FAILED"
             run.failed_count = 1
             run.error_message = outcome.error_message
             run.completed_at = now
+            await self._update_source_health(run, succeeded=False, now=now)
             await self._session.commit()
             logger.info(
                 "Job source collection run completed",
@@ -259,6 +321,9 @@ class CollectionService:
         else:
             run.status = "SUCCEEDED"
             run.error_message = None
+        await self._update_source_health(
+            run, succeeded=run.status in {"SUCCEEDED", "PARTIAL"}, now=now
+        )
         await self._session.commit()
         logger.info(
             "Job source collection run completed",
@@ -270,8 +335,33 @@ class CollectionService:
                 "accepted_count": run.accepted_count,
                 "duplicate_count": run.duplicate_count,
                 "failed_count": run.failed_count,
+                "retry_count": run.retry_count,
             },
         )
+
+    async def _update_source_health(
+        self, run: CollectionRun, *, succeeded: bool, now: datetime
+    ) -> None:
+        if run.source_id is None:
+            return
+        source = await self._session.get(JobSource, run.source_id)
+        if source is None:
+            return
+        source.last_execution_status = run.status
+        if succeeded:
+            source.last_successful_collection_at = now
+            source.consecutive_failures = 0
+            source.last_error = None
+        else:
+            source.last_failed_collection_at = now
+            source.consecutive_failures += 1
+            source.last_error = run.error_message
+
+    def _engine(self) -> AsyncEngine:
+        engine = self._session.bind
+        if not isinstance(engine, AsyncEngine):
+            raise RuntimeError("CollectionService requires an async SQLAlchemy engine")
+        return engine
 
     @staticmethod
     def _adapter_source(source: JobSource) -> AdapterSource:

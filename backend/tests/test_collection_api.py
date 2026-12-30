@@ -15,6 +15,8 @@ from app.collection.adapters.base import (
 )
 from app.collection.adapters.registry import JobSourceRegistry
 from app.collection.http import ReliableHTTPClient
+from app.collection.service import CollectionService
+from app.core.config import Settings
 from app.models.catalog import CollectionRun, JobSource, RawJob
 from tests.helpers import save_records
 
@@ -41,6 +43,24 @@ class StubJSONAdapter(JobSourceAdapter):
         if source.id in self.failing_source_ids:
             raise SourceResponseError("Mock source failure")
         return FetchBatch(records=self.records)
+
+
+class ConcurrencyAdapter(StubJSONAdapter):
+    def __init__(self) -> None:
+        super().__init__(records=[])
+        self.active = 0
+        self.maximum_active = 0
+
+    async def fetch(
+        self, source: AdapterSource, http: ReliableHTTPClient
+    ) -> FetchBatch:
+        self.active += 1
+        self.maximum_active = max(self.maximum_active, self.active)
+        try:
+            await asyncio.sleep(0.02)
+            return FetchBatch(records=[])
+        finally:
+            self.active -= 1
 
 
 def _add_source(
@@ -98,6 +118,7 @@ def test_collection_persists_records_counts_duplicates_and_invalid_items(
     assert run["accepted_count"] == 1
     assert run["duplicate_count"] == 1
     assert run["failed_count"] == 1
+    assert run["retry_count"] == 0
 
     async def read_persisted() -> tuple[int, dict]:
         session_factory = async_sessionmaker(database_engine, expire_on_commit=False)
@@ -143,6 +164,27 @@ def test_collection_continues_after_a_source_failure(
             return await session.scalar(select(func.count()).select_from(RawJob)) or 0
 
     assert asyncio.run(count_raw_jobs()) == 1
+
+
+def test_collection_creates_only_bounded_worker_tasks(
+    api_client: TestClient, database_engine: AsyncEngine
+) -> None:
+    for index in range(8):
+        _add_source(database_engine, name=f"Bounded source {index}")
+    adapter = ConcurrencyAdapter()
+
+    async def collect():
+        session_factory = async_sessionmaker(database_engine, expire_on_commit=False)
+        async with session_factory() as session:
+            return await CollectionService(
+                session,
+                JobSourceRegistry((adapter,)),
+                Settings(collection_max_concurrency=2),
+            ).collect()
+
+    runs = asyncio.run(collect())
+    assert len(runs) == 8
+    assert adapter.maximum_active == 2
 
 
 def test_disabled_unknown_and_overlapping_sources_are_handled(

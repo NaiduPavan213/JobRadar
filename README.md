@@ -1,6 +1,6 @@
 # JobRadar
 
-JobRadar is a modular monolith for job discovery and application tracking. Phase 3 adds configurable collection from permitted RSS/Atom feeds and JSON APIs; Phase 4 adds manual processing of stored raw jobs, including normalization, classification, deduplication, and explainable relevance scoring. It does not include job-platform scraping, AI matching, authentication, scheduling, or background workers.
+JobRadar is a modular monolith for job discovery and application tracking. It collects from configured permitted RSS/Atom feeds and JSON APIs, then normalizes, classifies, deduplicates, and scores collected jobs. Phase 5 adds in-process APScheduler automation with PostgreSQL-backed coordination and execution history. It does not include job-platform scraping, AI matching, authentication, Redis, Celery, Kafka, or microservices.
 
 ## Prerequisites
 
@@ -33,7 +33,7 @@ Start the API from the repository root:
 uvicorn app.main:app --app-dir backend --reload
 ```
 
-The API includes `GET /api/health`, job search/detail/save, dashboard summary, application tracking, source listing, and collection-run trigger/history endpoints. No source URLs or credentials are preconfigured. Register a source in `job_sources` only after verifying that its RSS/Atom feed or JSON API permits your intended use. For example, replace the URL placeholder with a verified permitted feed URL in pgAdmin or `psql`:
+The API includes `GET /api/health`, job search/detail/save, dashboard summary, application tracking, source listing and health, collection endpoints, and automation endpoints. No source URLs or credentials are preconfigured. Register a source in `job_sources` only after verifying that its RSS/Atom feed or JSON API permits your intended use. For example, replace the URL placeholder with a verified permitted feed URL in pgAdmin or `psql`:
 
 ```sql
 INSERT INTO job_sources (name, source_type, base_url, configuration, enabled)
@@ -69,7 +69,35 @@ Invoke-RestMethod http://localhost:8000/api/processing/runs/<run-uuid>
 
 Processing normalizes and validates records, extracts known skills and experience, classifies roles, stores relevance scores with their component breakdown and reasons, and links exact duplicates to existing jobs. Similar but uncertain records are retained as duplicate candidates rather than merged. Failed records are isolated, retried up to `PROCESSING_MAX_ATTEMPTS`, and reported in the run statistics. The batch size is configurable with `PROCESSING_BATCH_SIZE` (1–500).
 
-Scoring uses the latest `user_preferences` record when present; otherwise it uses the built-in default profile. The score weights can be adjusted with `PROCESSING_WEIGHT_TECHNOLOGY`, `PROCESSING_WEIGHT_EXPERIENCE`, `PROCESSING_WEIGHT_ROLE`, `PROCESSING_WEIGHT_LOCATION`, and `PROCESSING_WEIGHT_FRESHNESS`. Processing is not scheduled and does not collect new records itself.
+Scoring uses the latest `user_preferences` record when present; otherwise it uses the built-in default profile. The score weights can be adjusted with `PROCESSING_WEIGHT_TECHNOLOGY`, `PROCESSING_WEIGHT_EXPERIENCE`, `PROCESSING_WEIGHT_ROLE`, `PROCESSING_WEIGHT_LOCATION`, and `PROCESSING_WEIGHT_FRESHNESS`. The processing API remains available for manual use; background automation also invokes it after successful collection.
+
+## Background automation
+
+When `AUTOMATION_ENABLED=true`, FastAPI starts an asynchronous APScheduler during lifespan startup and shuts it down gracefully. Default schedules are:
+
+- Collect enabled sources every 2 hours.
+- Process eligible raw records after a collection cycle completes successfully.
+- Refresh source-health summaries every 6 hours. Health is derived from persisted collection outcomes; this job does not make additional external requests.
+- Clean up old automation execution records every 24 hours. Existing collection and processing histories are retained.
+
+Example environment settings are in `backend\.env.example`. Schedules and retention are configurable with `COLLECTION_INTERVAL_HOURS`, `SOURCE_HEALTH_INTERVAL_HOURS`, `AUTOMATION_CLEANUP_INTERVAL_HOURS`, and `AUTOMATION_EXECUTION_RETENTION_DAYS`. Collection concurrency, HTTP timeouts, retries, retry backoff, and processing batch/retry limits use the existing `COLLECTION_*` and `PROCESSING_*` settings.
+
+Scheduled pause state and execution history are stored in PostgreSQL. PostgreSQL advisory locks coordinate multiple application instances and prevent overlapping collection or processing cycles. Startup recovery marks abandoned running executions when their coordination lock is free, releases stranded source runs, and resumes eligible raw jobs. Transient HTTP errors use the existing bounded exponential retry policy and honor `Retry-After`; permanent HTTP errors and invalid source configuration are not retried. Processing failures remain isolated per raw record and are retried only up to `PROCESSING_MAX_ATTEMPTS`.
+
+Pause and resume scheduled work, inspect status/history, and trigger a collection-plus-processing cycle:
+
+```powershell
+Invoke-RestMethod http://localhost:8000/api/automation/status
+Invoke-RestMethod -Method Post http://localhost:8000/api/automation/pause
+Invoke-RestMethod -Method Post http://localhost:8000/api/automation/resume
+Invoke-RestMethod http://localhost:8000/api/automation/history
+Invoke-RestMethod -Method Post http://localhost:8000/api/automation/trigger
+Invoke-RestMethod -Method Post http://localhost:8000/api/automation/trigger `
+  -ContentType "application/json" -Body '{"execution_type":"PROCESSING"}'
+Invoke-RestMethod http://localhost:8000/api/sources/health
+```
+
+The collection trigger accepts an optional `source_id`; it returns HTTP 409 if another collection cycle is active. Pausing affects scheduled work, not manual triggers. Interactive API documentation is available at `http://localhost:8000/docs`.
 
 Create and apply future migrations from the repository root with:
 

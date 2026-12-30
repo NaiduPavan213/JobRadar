@@ -32,11 +32,13 @@ class ProcessingRun(Base):
         CheckConstraint("duplicate_count >= 0", name="ck_processing_runs_duplicate_count"),
         CheckConstraint("failed_count >= 0", name="ck_processing_runs_failed_count"),
         CheckConstraint("skipped_count >= 0", name="ck_processing_runs_skipped_count"),
+        CheckConstraint("retry_count >= 0", name="ck_processing_runs_retry_count"),
         CheckConstraint(
             "processed_count + duplicate_count <= fetched_count",
             name="ck_processing_runs_handled_le_fetched",
         ),
         Index("ix_processing_runs_started_at", "started_at"),
+        Index("ix_processing_runs_status_started", "status", "started_at"),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -63,6 +65,9 @@ class ProcessingRun(Base):
         Integer, nullable=False, default=0, server_default=text("0")
     )
     skipped_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    retry_count: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )
     error_message: Mapped[str | None] = mapped_column(Text)

@@ -20,6 +20,10 @@ class JobSourceRead(BaseModel):
     last_run_status: str | None
     last_run_at: datetime | None
     last_error: str | None
+    last_successful_collection_at: datetime | None
+    last_failed_collection_at: datetime | None
+    consecutive_failures: int
+    last_execution_status: str | None
 
 
 class CollectionRunRead(BaseModel):
@@ -34,6 +38,7 @@ class CollectionRunRead(BaseModel):
     accepted_count: int
     duplicate_count: int
     failed_count: int
+    retry_count: int
     error_message: str | None
 
 

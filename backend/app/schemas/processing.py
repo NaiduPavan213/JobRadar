@@ -22,5 +22,6 @@ class ProcessingRunRead(BaseModel):
     processed_count: int
     duplicate_count: int
     failed_count: int
+    retry_count: int
     skipped_count: int
     error_message: str | None

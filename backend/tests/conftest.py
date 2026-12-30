@@ -20,6 +20,7 @@ if TEST_DATABASE_URL:
             "JOBRADAR_TEST_DATABASE_URL must point to the isolated jobradar_test database"
         )
     os.environ["DATABASE_URL"] = TEST_DATABASE_URL
+    os.environ["AUTOMATION_ENABLED"] = "false"
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
@@ -49,7 +50,8 @@ def clean_test_database(database_engine: AsyncEngine, test_database_url: str) ->
         async with database_engine.begin() as connection:
             await connection.execute(
                 text(
-                    "TRUNCATE TABLE processing_runs, job_duplicate_candidates, "
+                    "TRUNCATE TABLE automation_executions, automation_state, "
+                    "processing_runs, job_duplicate_candidates, "
                     "user_preferences, job_applications, saved_jobs, "
                     "job_source_mappings, raw_jobs, collection_runs, jobs, job_sources "
                     "CASCADE"

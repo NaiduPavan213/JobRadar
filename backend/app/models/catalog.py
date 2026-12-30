@@ -22,7 +22,13 @@ from app.db.base import Base
 
 class JobSource(Base):
     __tablename__ = "job_sources"
-    __table_args__ = (UniqueConstraint("name", name="uq_job_sources_name"),)
+    __table_args__ = (
+        UniqueConstraint("name", name="uq_job_sources_name"),
+        CheckConstraint(
+            "consecutive_failures >= 0",
+            name="ck_job_sources_consecutive_failures",
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -40,6 +46,17 @@ class JobSource(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
+    last_successful_collection_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    last_failed_collection_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    consecutive_failures: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    last_error: Mapped[str | None] = mapped_column(Text)
+    last_execution_status: Mapped[str | None] = mapped_column(String(30))
 
     collection_runs: Mapped[list["CollectionRun"]] = relationship(
         back_populates="source", passive_deletes=True
@@ -59,6 +76,7 @@ class CollectionRun(Base):
         CheckConstraint("accepted_count >= 0", name="ck_collection_runs_accepted_count"),
         CheckConstraint("duplicate_count >= 0", name="ck_collection_runs_duplicate_count"),
         CheckConstraint("failed_count >= 0", name="ck_collection_runs_failed_count"),
+        CheckConstraint("retry_count >= 0", name="ck_collection_runs_retry_count"),
         CheckConstraint(
             "accepted_count <= fetched_count", name="ck_collection_runs_accepted_le_fetched"
         ),
@@ -68,6 +86,7 @@ class CollectionRun(Base):
             unique=True,
             postgresql_where=text("status = 'RUNNING'"),
         ),
+        Index("ix_collection_runs_status_started", "status", "started_at"),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -91,6 +110,9 @@ class CollectionRun(Base):
         Integer, nullable=False, default=0, server_default=text("0")
     )
     failed_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    retry_count: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )
     error_message: Mapped[str | None] = mapped_column(Text)

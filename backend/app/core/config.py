@@ -19,6 +19,12 @@ class Settings(BaseSettings):
     collection_max_retries: int = Field(default=3, ge=0, le=8)
     collection_retry_backoff_seconds: float = Field(default=0.5, ge=0, le=60)
     collection_max_concurrency: int = Field(default=5, ge=1, le=50)
+    automation_enabled: bool = True
+    collection_interval_hours: int = Field(default=2, ge=1, le=168)
+    source_health_interval_hours: int = Field(default=6, ge=1, le=168)
+    automation_cleanup_interval_hours: int = Field(default=24, ge=1, le=168)
+    automation_execution_retention_days: int = Field(default=30, ge=1, le=3650)
+    automation_shutdown_timeout_seconds: float = Field(default=30, gt=0, le=300)
     processing_batch_size: int = Field(default=100, ge=1, le=500)
     processing_max_attempts: int = Field(default=3, ge=1, le=10)
     processing_weight_technology: float = Field(default=30, gt=0, le=100)

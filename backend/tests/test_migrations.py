@@ -35,6 +35,8 @@ def test_initial_migration_creates_expected_schema(database_engine: AsyncEngine)
         "user_preferences",
         "processing_runs",
         "job_duplicate_candidates",
+        "automation_executions",
+        "automation_state",
     }.issubset(tables)
     assert {
         "ix_jobs_title",
@@ -58,10 +60,29 @@ def test_initial_migration_creates_expected_schema(database_engine: AsyncEngine)
         "ix_jobs_experience_category",
     }.issubset(schema["job_indexes"])
     assert "ix_raw_jobs_processing_status_discovered_at" in schema["raw_indexes"]
+    assert {
+        "ix_automation_executions_type_started",
+        "ix_automation_executions_status_started",
+        "ix_automation_executions_source_id",
+        "uq_automation_executions_active_type",
+    }.issubset(schema["automation_indexes"])
+    assert {
+        "ix_collection_runs_status_started"
+    }.issubset(schema["run_indexes"])
+    assert "ix_processing_runs_status_started" in schema["processing_indexes"]
+    assert {
+        "last_successful_collection_at",
+        "last_failed_collection_at",
+        "consecutive_failures",
+        "last_error",
+        "last_execution_status",
+    }.issubset(schema["source_health_columns"])
+    assert schema["collection_retry_count_exists"]
+    assert schema["processing_retry_count_exists"]
 
 
 def test_initial_migration_can_be_downgraded_and_reapplied(
-    database_engine: AsyncEngine,
+    database_engine: AsyncEngine, clean_test_database: None
 ) -> None:
     config = Config(str(BACKEND_ROOT / "alembic.ini"))
     command.downgrade(config, "base")
@@ -104,7 +125,26 @@ def _schema_details(inspector) -> dict[str, object]:
         "run_indexes": {
             index["name"] for index in inspector.get_indexes("collection_runs")
         },
+        "processing_indexes": {
+            index["name"] for index in inspector.get_indexes("processing_runs")
+        },
         "raw_indexes": {index["name"] for index in inspector.get_indexes("raw_jobs")},
+        "automation_indexes": {
+            index["name"] for index in inspector.get_indexes("automation_executions")
+        },
+        "source_health_columns": {
+            column["name"] for column in inspector.get_columns("job_sources")
+        },
+        "collection_retry_count_exists": "retry_count"
+        in {
+            column["name"]
+            for column in inspector.get_columns("collection_runs")
+        },
+        "processing_retry_count_exists": "retry_count"
+        in {
+            column["name"]
+            for column in inspector.get_columns("processing_runs")
+        },
         "enum_names": {enum["name"] for enum in inspector.get_enums()},
         "skills_is_jsonb": isinstance(skills, JSONB),
         "raw_payload_is_jsonb": isinstance(raw_payload, JSONB),

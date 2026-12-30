@@ -6,9 +6,10 @@ from uuid import UUID
 from fastapi import HTTPException, status
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.automation.locks import PostgresAdvisoryLock
 from app.core.config import Settings
 from app.models.catalog import RawJob
 from app.models.jobs import Job, JobSourceMapping
@@ -45,8 +46,29 @@ class ProcessingService:
         self._session = session
         self._settings = settings
 
-    async def process_pending(self, batch_size: int | None = None) -> ProcessingRun:
+    async def process_pending(
+        self,
+        batch_size: int | None = None,
+        *,
+        lock_already_held: bool = False,
+    ) -> ProcessingRun:
         limit = batch_size or self._settings.processing_batch_size
+        lock: PostgresAdvisoryLock | None = None
+        if not lock_already_held:
+            engine = self._engine()
+            lock = PostgresAdvisoryLock(engine, "jobradar:processing-cycle")
+            if not await lock.try_acquire():
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="A processing run is already in progress",
+                )
+        try:
+            return await self._process_pending(limit)
+        finally:
+            if lock is not None:
+                await lock.release()
+
+    async def _process_pending(self, limit: int) -> ProcessingRun:
         run = ProcessingRun(
             status="RUNNING",
             started_at=datetime.now(timezone.utc),
@@ -83,6 +105,9 @@ class ProcessingService:
             )
 
             results: list[_RecordResult] = []
+            run.retry_count = sum(
+                max(raw_job.processing_attempts, 0) for raw_job in records
+            )
             for raw_job in records:
                 results.append(await self._process_record(raw_job, profile))
 
@@ -115,6 +140,22 @@ class ProcessingService:
                 },
             )
             return run
+        except asyncio.CancelledError:
+            await self._session.rollback()
+            try:
+                failed_run = await self._session.get(ProcessingRun, run.id)
+                if failed_run is not None:
+                    failed_run.status = "FAILED"
+                    failed_run.completed_at = datetime.now(timezone.utc)
+                    failed_run.error_message = "Processing cancelled during shutdown"
+                    await self._session.commit()
+            except SQLAlchemyError:
+                await self._session.rollback()
+                logger.exception(
+                    "Could not persist cancelled processing run",
+                    extra={"run_id": str(run.id)},
+                )
+            raise
         except Exception as error:
             await self._session.rollback()
             try:
@@ -137,6 +178,12 @@ class ProcessingService:
                 extra={"run_id": str(run.id), "error_type": type(error).__name__},
             )
             raise
+
+    def _engine(self) -> AsyncEngine:
+        engine = self._session.bind
+        if not isinstance(engine, AsyncEngine):
+            raise RuntimeError("ProcessingService requires an async SQLAlchemy engine")
+        return engine
 
     async def _process_record(
         self, raw_job: RawJob, profile: PreferenceProfile

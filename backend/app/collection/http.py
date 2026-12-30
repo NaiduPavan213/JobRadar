@@ -29,6 +29,7 @@ class ReliableHTTPClient:
         self._max_retries = settings.collection_max_retries
         self._backoff_seconds = settings.collection_retry_backoff_seconds
         self._sleep = sleep
+        self.retry_count = 0
 
     async def get(self, source: AdapterSource, headers: Mapping[str, str]) -> bytes:
         self._validate_url(source.base_url)
@@ -66,6 +67,7 @@ class ReliableHTTPClient:
                     ) from error
                 retry_delay = self._retry_delay(None, attempt)
             if retry_delay is not None:
+                self.retry_count += 1
                 await self._sleep(retry_delay)
         raise SourceResponseError("Source request did not produce a response")
 

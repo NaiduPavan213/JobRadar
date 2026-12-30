@@ -39,8 +39,16 @@ async def list_sources(session: AsyncSession) -> list[dict[str, object]]:
             "updated_at": source.updated_at,
             "last_run_status": last_status,
             "last_run_at": last_started_at,
-            "last_error": last_error,
+            "last_error": (
+                source.last_error
+                if source.last_execution_status is not None
+                else last_error
+            ),
             "currently_running": currently_running,
+            "last_successful_collection_at": source.last_successful_collection_at,
+            "last_failed_collection_at": source.last_failed_collection_at,
+            "consecutive_failures": source.consecutive_failures,
+            "last_execution_status": source.last_execution_status,
         }
         for (
             source,

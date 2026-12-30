@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import logging
 
 from fastapi import FastAPI
@@ -6,6 +7,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.api.routes.applications import router as applications_router
+from app.api.routes.automation import router as automation_router
 from app.api.routes.collection import router as collection_router
 from app.api.routes.dashboard import router as dashboard_router
 from app.api.routes.health import router as health_router
@@ -13,11 +15,26 @@ from app.api.routes.jobs import router as jobs_router
 from app.api.routes.processing import router as processing_router
 from app.api.routes.sources import router as sources_router
 from app.core.config import get_settings
+from app.automation.scheduler import AutomationRuntime
+from app.db.session import AsyncSessionLocal, engine
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
-app = FastAPI(title=settings.app_name)
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    runtime = AutomationRuntime(engine, AsyncSessionLocal, settings)
+    app.state.automation_runtime = runtime
+    if settings.automation_enabled:
+        runtime.start()
+    try:
+        yield
+    finally:
+        await runtime.shutdown()
+        await engine.dispose()
+
+
+app = FastAPI(title=settings.app_name, lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -32,6 +49,7 @@ app.include_router(applications_router, prefix="/api/applications", tags=["appli
 app.include_router(sources_router, prefix="/api/sources", tags=["sources"])
 app.include_router(collection_router, prefix="/api/collection", tags=["collection"])
 app.include_router(processing_router, prefix="/api/processing", tags=["processing"])
+app.include_router(automation_router, prefix="/api/automation", tags=["automation"])
 
 
 @app.exception_handler(IntegrityError)

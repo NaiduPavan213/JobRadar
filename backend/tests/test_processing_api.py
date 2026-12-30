@@ -149,6 +149,7 @@ def test_malformed_record_does_not_abort_batch_and_failures_are_bounded(
         assert repeated.status_code == 200
         assert repeated.json()["failed_count"] == 1
         assert repeated.json()["fetched_count"] == 1
+        assert repeated.json()["retry_count"] == attempt - 1
     exhausted = api_client.post("/api/processing/trigger")
     assert exhausted.status_code == 200
     assert exhausted.json()["fetched_count"] == 0
