@@ -7,6 +7,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    Index,
     String,
     Text,
     UniqueConstraint,
@@ -27,6 +28,9 @@ class JobSource(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     source_type: Mapped[str] = mapped_column(String(50), nullable=False)
     base_url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    configuration: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
     enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
@@ -57,6 +61,12 @@ class CollectionRun(Base):
         CheckConstraint("failed_count >= 0", name="ck_collection_runs_failed_count"),
         CheckConstraint(
             "accepted_count <= fetched_count", name="ck_collection_runs_accepted_le_fetched"
+        ),
+        Index(
+            "uq_collection_runs_active_source",
+            "source_id",
+            unique=True,
+            postgresql_where=text("status = 'RUNNING'"),
         ),
     )
 

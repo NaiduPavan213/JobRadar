@@ -48,6 +48,8 @@ def test_initial_migration_creates_expected_schema(database_engine: AsyncEngine)
     assert schema["raw_payload_is_jsonb"]
     assert "uq_saved_jobs_job_id" in schema["saved_unique_constraints"]
     assert schema["run_source_delete_rule"] == "SET NULL"
+    assert schema["source_configuration_is_jsonb"]
+    assert "uq_collection_runs_active_source" in schema["run_indexes"]
 
 
 def test_initial_migration_can_be_downgraded_and_reapplied(
@@ -91,9 +93,20 @@ def _schema_details(inspector) -> dict[str, object]:
     return {
         "tables": set(inspector.get_table_names()),
         "job_indexes": {index["name"] for index in inspector.get_indexes("jobs")},
+        "run_indexes": {
+            index["name"] for index in inspector.get_indexes("collection_runs")
+        },
         "enum_names": {enum["name"] for enum in inspector.get_enums()},
         "skills_is_jsonb": isinstance(skills, JSONB),
         "raw_payload_is_jsonb": isinstance(raw_payload, JSONB),
+        "source_configuration_is_jsonb": isinstance(
+            next(
+                column["type"]
+                for column in inspector.get_columns("job_sources")
+                if column["name"] == "configuration"
+            ),
+            JSONB,
+        ),
         "saved_unique_constraints": {
             constraint["name"] for constraint in inspector.get_unique_constraints("saved_jobs")
         },

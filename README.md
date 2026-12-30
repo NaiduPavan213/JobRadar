@@ -1,6 +1,6 @@
 # JobRadar
 
-JobRadar is a modular monolith for job discovery and application tracking. Phase 2 adds the initial PostgreSQL schema and read/tracking APIs. It does not include job scraping, AI matching, authentication, or background workers.
+JobRadar is a modular monolith for job discovery and application tracking. Phase 3 adds a configurable collection engine for permitted RSS/Atom feeds and JSON APIs. It does not include scraping of job platforms, AI matching, authentication, scheduling, or background workers.
 
 ## Prerequisites
 
@@ -33,7 +33,27 @@ Start the API from the repository root:
 uvicorn app.main:app --app-dir backend --reload
 ```
 
-The API includes `GET /api/health`, job search/detail/save, dashboard summary, application tracking, source listing, and paginated collection-run history. Jobs and sources are not created by an API in this phase, and no collection is run. Create and apply future migrations from the repository root with:
+The API includes `GET /api/health`, job search/detail/save, dashboard summary, application tracking, source listing, and collection-run trigger/history endpoints. No source URLs or credentials are preconfigured. Register a source in `job_sources` only after verifying that its RSS/Atom feed or JSON API permits your intended use. For example, replace the URL placeholder with a verified permitted feed URL in pgAdmin or `psql`:
+
+```sql
+INSERT INTO job_sources (name, source_type, base_url, configuration, enabled)
+VALUES ('Permitted feed', 'rss', '<verified-feed-url>', '{}'::jsonb, true);
+```
+
+Select `source_type` as `rss` or `json_api`; JSON API configuration may set `items_path` and `external_id_field`. For example, a JSON configuration can be shaped like `{"items_path":"results.jobs","external_id_field":"id"}` when those paths match the documented response from your permitted API.
+
+Set credentials outside source code. Source configuration can reference a header environment variable, for example `{"header_env":{"Authorization":"JOBRADAR_SOURCE_TOKEN"}}`; the corresponding `JOBRADAR_SOURCE_TOKEN` value can be set in the backend `.env` or the process environment. Header values are redacted from `GET /api/sources`. RSS feeds normally need no credentials. Do not configure sources that require bypassing authentication, CAPTCHAs, paywalls, anti-bot controls, or rate limits.
+
+Trigger collection for all enabled sources or a specific source:
+
+```powershell
+Invoke-RestMethod -Method Post http://localhost:8000/api/collection/trigger
+Invoke-RestMethod -Method Post http://localhost:8000/api/collection/trigger `
+  -ContentType "application/json" -Body '{"source_id":"<registered-source-uuid>"}'
+Invoke-RestMethod http://localhost:8000/api/collection/runs
+```
+
+Collection uses bounded concurrency, response-size limits, timeouts, and retries for transient HTTP/network failures. It stores the original source records in `raw_jobs`; normalization and relevance scoring are not performed. Create and apply future migrations from the repository root with:
 
 ```powershell
 alembic -c backend\alembic.ini revision --autogenerate -m "describe change"
@@ -63,7 +83,7 @@ Set-Location backend
 python -m pytest tests
 ```
 
-The test suite refuses to clear tables unless the configured database name is exactly `jobradar_test`. It applies Alembic migrations there and truncates only that test database's application tables between tests. Database-backed tests are skipped if `JOBRADAR_TEST_DATABASE_URL` is not set.
+The test suite refuses to clear tables unless the configured database name is exactly `jobradar_test`. It applies Alembic migrations there and truncates only that test database's application tables between tests. Database-backed tests are skipped if `JOBRADAR_TEST_DATABASE_URL` is not set. Collection adapter tests use mocked HTTP responses and do not call external sites.
 URL-encode special characters in the test database username or password.
 
 To verify the frontend build:
